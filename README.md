@@ -66,3 +66,7 @@ Desinstale "PawnIO" em Aplicativos, apague `C:\Program Files\Pulso` e o atalho. 
 `src/` tem o código. `Pulso.exe --teste saida.txt` roda os testes das regras e `--diag saida.txt` lista todas as leituras.
 
 Usa [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL-2.0) e [PawnIO](https://github.com/namazso/PawnIO.Setup), baixados das fontes oficiais pelo `baixar.ps1` e não incluídos aqui.
+
+## Licença
+
+[MIT](LICENSE). As bibliotecas e o driver baixados mantêm as licenças deles.
