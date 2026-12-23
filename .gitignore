@@ -1,0 +1,7 @@
+app/
+lib/
+driver/
+teste/
+# anotacoes locais
+CONTEXT.md
+src/pulso.ico
