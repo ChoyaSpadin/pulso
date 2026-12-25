@@ -63,6 +63,10 @@ namespace Pulso
         Report r;
         public Action Elevate;
         public Action<string, bool> SetSeen;     // chave do aviso, visto ou nao
+        public PeakLog Peaks;
+        public bool StartsWithWindows;
+        public Action ToggleStart;
+        int period = 1;                          // dias mostrados no registro de picos
         readonly Dictionary<string, Rect> hits = new Dictionary<string, Rect>();
         readonly Dictionary<string, History> histories = new Dictionary<string, History>();
         string hover;
@@ -272,6 +276,15 @@ namespace Pulso
             }
             WriteRight(dc, "Ligado há " + since, Text, 13, t.Muted, right, s.Elevated ? 46 : 34);
             WriteRight(dc, s.OsName, Text, 13, t.Muted, right, s.Elevated ? 64 : 52);
+            if (Peaks != null)
+            {
+                double widest = Math.Max(Make(s.OsName, Text, 13, t.Muted).Width, Make("Modo completo ativo", Strong, 13, t.Ok).Width);
+                var label = Make("Registro de picos", Strong, 14, t.Ink);
+                var rect = new Rect(right - widest - 20 - label.Width - 32, 34, label.Width + 32, 36);
+                Box(dc, t.Panel, Selected == "peaks" ? t.Accent : hover == "peaks" ? t.Muted : t.Line, Selected == "peaks" ? 2.5 : 1.2, rect, 6);
+                dc.DrawText(label, new Point(rect.X + 16, rect.Y + 8));
+                hits["peaks"] = rect;
+            }
         }
 
         // Corpo de uma peca clicavel. A borda e o selo mostram o estado.
@@ -497,7 +510,11 @@ namespace Pulso
             Disk disk = null;
             if (Selected.StartsWith("disk")) foreach (var d in s.Disks) if ("disk" + d.Number == Selected) disk = d;
 
-            if (Selected == "unchecked")
+            if (Selected == "peaks" && Peaks != null)
+            {
+                PeaksPanel(dc, a);
+            }
+            else if (Selected == "unchecked")
             {
                 Title(dc, "Vistos e não verificados", "O que não foi medido nunca conta como “bom”.");
                 if (r.Seen.Count > 0)
@@ -531,7 +548,7 @@ namespace Pulso
                 Big(dc, 1, s.CpuMhz != null ? (s.CpuMhz.Value / 1000).ToString("0.00", Br) : "—", "GHz agora");
                 Big(dc, 2, s.CpuTemp == null ? "—" : s.CpuTemp + "°", s.CpuTemp == null ? (s.DriverInstalled ? "temperatura: use o Modo completo" : "temperatura: sem sensor") : "temperatura", s.CpuTemp == null ? Level.Unknown : Range.Cpu.Of(s.CpuTemp.Value));
                 py += 76;
-                if (s.CpuTemp != null) Scale(dc, "Temperatura", s.CpuTemp.Value, Range.Cpu, "tcpu");
+                if (s.CpuTemp != null) { Scale(dc, "Temperatura", s.CpuTemp.Value, Range.Cpu, "tcpu"); PeakToday(dc, "cpu"); }
                 Chart(dc, "cpu", "Uso nos últimos 2 minutos", true);
                 double bw = pw / Math.Max(1, s.ThreadLoad.Length);
                 for (int i = 0; i < s.ThreadLoad.Length; i++)
@@ -566,7 +583,7 @@ namespace Pulso
                 Big(dc, 1, g.Hotspot == null ? "—" : g.Hotspot + "°", "ponto mais quente", g.Hotspot == null ? Level.Unknown : Range.Hotspot.Of(g.Hotspot.Value));
                 Big(dc, 2, Pct(g.Load ?? 0), "uso");
                 py += 76;
-                if (g.Edge != null) Scale(dc, "Temperatura", g.Edge.Value, Range.Gpu, "tgpu");
+                if (g.Edge != null) { Scale(dc, "Temperatura", g.Edge.Value, Range.Gpu, "tgpu"); PeakToday(dc, "gpu"); }
                 if (g.Hotspot != null) Scale(dc, "Ponto mais quente", g.Hotspot.Value, Range.Hotspot, null);
                 Chart(dc, "gpu", "Uso nos últimos 2 minutos", true);
                 if (g.VramTotal > 0) Row(dc, "Memória de vídeo", Gb(g.VramUsed) + " de " + Gb(g.VramTotal));
@@ -636,6 +653,74 @@ namespace Pulso
             dc.DrawText(label, new Point(rect.X + 9, rect.Y + 3));
             hits[key] = rect;
             return rect.Width;
+        }
+
+        static string Duration(int seconds)
+        {
+            if (seconds >= 3600) return seconds / 3600 + " h " + seconds % 3600 / 60 + " min";
+            if (seconds >= 60) return seconds / 60 + " min";
+            return seconds + " s";
+        }
+
+        static Range RangeOf(Peak p)
+        {
+            if (p.Id == "ram") return Range.Memory;
+            if (p.Id == "hot") return Range.Hotspot;
+            if (p.Id == "gpu") return Range.Gpu;
+            if (p.Id == "cpu") return Range.Cpu;
+            return p.Label.StartsWith("HD ") ? Range.Hdd : Range.Ssd;
+        }
+
+        // linha "maxima de hoje" nos detalhes de uma peca
+        void PeakToday(DrawingContext dc, string id)
+        {
+            if (Peaks == null) return;
+            foreach (var p in Peaks.Summary(s.Time, 1))
+                if (p.Id == id)
+                {
+                    Write(dc, "Máxima de hoje: " + p.Max.ToString("0", Br) + " °C, às " + p.When.ToString("HH:mm", Br), Text, 12, Theme.Muted, px, py - 6);
+                    py += 18;
+                }
+        }
+
+        void PeaksPanel(DrawingContext dc, Rect a)
+        {
+            var t = Theme;
+            Title(dc, "Registro de picos", "Observado: " + Duration(Peaks.WatchedSeconds(s.Time, period)) + " com o Pulso rodando");
+            double x = px;
+            foreach (int days in new int[] { 1, 7, 30 })
+            {
+                var label = Make(days == 1 ? "Hoje" : days + " dias", Strong, 12, days == period ? t.Panel : t.Ink);
+                var rect = new Rect(x, py - 4, label.Width + 24, 26);
+                Box(dc, days == period ? t.Accent : hover == "period" + days ? t.Board : t.PartFill, t.Line, 1, rect, 5);
+                dc.DrawText(label, new Point(rect.X + 12, rect.Y + 4));
+                hits["period" + days] = rect;
+                x = rect.Right + 8;
+            }
+            py += 34;
+            var list = Peaks.Summary(s.Time, period);
+            for (int i = 0; i < list.Count && i < 8; i++)
+            {
+                var p = list[i];
+                var level = RangeOf(p).Of(p.Max);
+                string unit = p.Unit == "%" ? "%" : " °C";
+                Write(dc, p.Label, Strong, 13, t.Ink, px, py, pw - 80);
+                WriteRight(dc, p.Max.ToString("0", Br) + unit, Num, 19, t.For(level), px + pw, py - 3);
+                string when = "máxima " + (period == 1 ? "às " + p.When.ToString("HH:mm", Br) : "em " + p.When.ToString("dd/MM 'às' HH:mm", Br));
+                string counts = p.Warn == 0 ? " · sempre no verde"
+                    : " · amarelo " + p.Warn + "×" + (p.High > 0 ? " · vermelho " + p.High + "× (" + Duration(p.HighSeconds) + ")" : "");
+                Write(dc, when + counts, Text, 11.5, p.High > 0 ? t.Critical : t.Muted, px, py + 18, pw);
+                py += 40;
+            }
+            if (list.Count == 0) Write(dc, "Ainda não há leituras neste período.", Text, 13, t.Muted, px, py);
+
+            double bottom = a.Bottom - 82;
+            Write(dc, "“Vezes” conta cada subida para a faixa. Ao fechar no X, o Pulso continua registrando ao lado do relógio.", Text, 12, t.Muted, px, bottom, pw, 2);
+            var toggle = Make("Iniciar com o Windows: " + (StartsWithWindows ? "ligado" : "desligado"), Strong, 12, t.Ink);
+            var button = new Rect(px, bottom + 40, toggle.Width + 24, 28);
+            Box(dc, hover == "start" ? t.Board : t.PartFill, StartsWithWindows ? t.Ok : t.Line, StartsWithWindows ? 2 : 1, button, 5);
+            dc.DrawText(toggle, new Point(button.X + 12, button.Y + 5));
+            hits["start"] = button;
         }
 
         // os avisos da peca aberta, explicados ali mesmo
@@ -784,6 +869,8 @@ namespace Pulso
             if (h == null) return;
             if (h == "elevate") { if (Elevate != null) Elevate(); }
             else if (h == "page") { findingsPage++; InvalidateVisual(); }
+            else if (h == "start") { if (ToggleStart != null) ToggleStart(); }
+            else if (h.StartsWith("period")) { period = int.Parse(h.Substring(6)); InvalidateVisual(); }
             else if (h.StartsWith("seen"))
             {
                 int i = int.Parse(h.Substring(4));

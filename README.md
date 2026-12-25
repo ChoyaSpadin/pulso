@@ -13,6 +13,8 @@
 - **Um veredito honesto:** o que não pôde ser medido aparece como "não verificado", nunca como "tudo certo".
 - **Avisos com o que fazer:** disco com setores defeituosos, SSD no fim da vida, pouco espaço, desligamentos inesperados, Windows sem atualizar.
 - **Botão "Já vi":** esconde um aviso até ele acontecer de novo.
+- **Registro de picos:** a maior temperatura de cada peça, quando foi e quantas vezes passou para o amarelo ou o vermelho (hoje, 7 ou 30 dias).
+- **Vigia sem atrapalhar:** o X esconde o Pulso ao lado do relógio (botão direito > Sair para fechar), e há um botão para iniciar com o Windows.
 - **Quem está pesando:** os programas que mais usam processador e memória.
 - Tema claro e escuro (`Ctrl+T`).
 

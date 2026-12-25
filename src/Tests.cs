@@ -141,6 +141,39 @@ namespace Pulso
             if (button != null) board.Click(button.Value);
             Check("clicar em 'Mostrar de novo' traz de volta", button != null && h.Seen.Count == 0);
 
+            // registro de picos: CPU sobe ao vermelho duas vezes
+            var peaks = new PeakLog();
+            int[] temps = { 60, 75, 88, 90, 84, 87, 72, 60, 89, 65 };
+            for (int i = 0; i < temps.Length; i++)
+            {
+                s = Base(); s.Time = s.Time.AddSeconds(i * 5); s.CpuTemp = temps[i];
+                peaks.Observe(s);
+            }
+            var peak = peaks.Summary(s.Time, 1).Find(delegate(Peak x) { return x.Id == "cpu"; });
+            Check("pico: maximo, vezes e tempo no vermelho", peak != null && peak.Max == 90 && peak.High == 2 && peak.Warn == 2 && peak.HighSeconds == 15);
+            Check("pico: tempo observado", peaks.WatchedSeconds(s.Time, 1) == 45);
+            var file = path + ".picos";
+            peaks.Save(file, s.Time);
+            var again = new PeakLog();
+            again.Load(file);
+            var loaded = again.Summary(s.Time, 7).Find(delegate(Peak x) { return x.Id == "cpu"; });
+            Check("pico: grava e le de volta", loaded != null && loaded.Max == 90 && loaded.High == 2 && loaded.When == peak.When && again.WatchedSeconds(s.Time, 7) == 45);
+            File.Delete(file);
+
+            var night = new PeakLog();
+            s = Base(); s.Time = new DateTime(2026, 1, 1, 23, 59, 55); s.CpuTemp = 90; night.Observe(s);
+            s = Base(); s.Time = new DateTime(2026, 1, 2, 0, 0, 0); s.CpuTemp = 90; night.Observe(s);
+            var after = night.Summary(s.Time, 1).Find(delegate(Peak x) { return x.Id == "cpu"; });
+            Check("pico que atravessa a meia-noite conta no dia novo", after != null && after.High == 1 && after.Warn == 1);
+
+            // botao e periodo do registro de picos
+            var screen = new Dashboard();
+            screen.Peaks = peaks;
+            screen.Update(s, new Health().Evaluate(s));
+            screen.Pick("peaks");
+            Draw(screen);
+            Check("registro de picos tem os botoes", screen.CenterOf("peaks") != null && screen.CenterOf("period7") != null && screen.CenterOf("start") != null);
+
             log.AppendLine(failed == 0 ? "TUDO PASSOU" : failed + " FALHA(S)");
             File.WriteAllText(path, log.ToString(), Encoding.UTF8);
             return failed;

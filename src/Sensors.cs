@@ -131,6 +131,7 @@ namespace Pulso
 
         SensorDriver driver;
         DriverReading lastDriver = new DriverReading();
+        bool shown = true;
         bool driverInstalled;
         int driverTick;
 
@@ -138,7 +139,7 @@ namespace Pulso
         {
             s.DriverInstalled = driverInstalled;
             if (driver == null) return;
-            if (driverTick++ % 2 == 0) lastDriver = driver.Read();
+            if (driverTick++ % 2 == 0 || !shown) lastDriver = driver.Read();
             s.CpuTemp = lastDriver.CpuTemp;
             s.CpuPower = lastDriver.CpuPower;
             s.Fans = lastDriver.Fans;
@@ -468,6 +469,7 @@ namespace Pulso
         // ---------- leitura rapida ----------
         public Snapshot Sample(bool visible)
         {
+            shown = visible;
             var s = new Snapshot();
             var f = fixedInfo;
             s.Time = DateTime.Now;

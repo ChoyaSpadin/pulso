@@ -13,6 +13,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using WinForms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Pulso")]
 [assembly: AssemblyProduct("Pulso")]
@@ -79,7 +80,7 @@ namespace Pulso
         static int Main(string[] args)
         {
             // atalho: pede administrador ao abrir; se a pessoa recusar, abre no modo normal
-            if (Array.IndexOf(args, "--completo") >= 0 && !Sampler.IsElevated() && Elevate()) return 0;
+            if (Array.IndexOf(args, "--completo") >= 0 && (ShowExisting() || (!Sampler.IsElevated() && Elevate()))) return 0;
             var tests = Arg(args, "--teste");
             if (tests != null) return Tests.Run(tests);
             var demo = Arg(args, "--demo");
@@ -100,7 +101,12 @@ namespace Pulso
                     catch (AbandonedMutexException) { created = true; }
                 }
                 catch (UnauthorizedAccessException) { created = false; }    // ja aberto como administrador
-                if (!created) { ShowExisting(); return 0; }
+                if (!created)
+                {
+                    // ja esta rodando: pede para a janela aparecer (a nao ser na partida automatica)
+                    if (Array.IndexOf(args, "--bandeja") < 0) ShowExisting();
+                    return 0;
+                }
             }
 
             // desenho por software: menos memoria, e 1 quadro por segundo nao precisa de placa de video
@@ -158,6 +164,93 @@ namespace Pulso
             };
             window.SourceInitialized += delegate { ApplyTitleBar(window, dark); };
 
+            var wake = new AutoResetEvent(false);
+            var peaks = new PeakLog();
+            var saved = DateTime.UtcNow;
+            EventWaitHandle showSignal = null;
+            WinForms.NotifyIcon tray = null;
+            bool quit = false, warned = false;
+            Action savePeaks = delegate { if (photo == null && peaks.Changed) peaks.Save(PeakLog.DefaultPath, DateTime.Now); };
+            Action show = delegate
+            {
+                window.Show();
+                if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                window.Activate();
+                visible = true;
+            };
+            Action shrink = delegate
+            {
+                GC.Collect();
+                EmptyWorkingSet(Process.GetCurrentProcess().Handle);
+            };
+            peaks.Load(PeakLog.DefaultPath);
+            board.Peaks = peaks;
+            if (photo == null)
+            {
+                try { board.StartsWithWindows = Startup.IsOn(); }
+                catch (Exception e) { Log(e); }
+                board.ToggleStart = delegate
+                {
+                    try
+                    {
+                        Startup.Set(!board.StartsWithWindows);
+                        board.StartsWithWindows = Startup.IsOn();
+                    }
+                    catch (Exception e)
+                    {
+                        Log(e);
+                        MessageBox.Show(window, "Não consegui mudar essa opção. Abra o Pulso no Modo completo e tente de novo.", "Pulso");
+                    }
+                    board.InvalidateVisual();
+                };
+
+                // fechar no X so esconde: continua registrando ao lado do relogio
+                tray = new WinForms.NotifyIcon();
+                using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("pulso.ico"))
+                    tray.Icon = stream != null ? new System.Drawing.Icon(stream) : System.Drawing.SystemIcons.Application;
+                tray.Text = "Pulso: registrando";
+                var menu = new WinForms.ContextMenu();
+                menu.MenuItems.Add("Abrir o Pulso", delegate { show(); wake.Set(); });
+                menu.MenuItems.Add("Sair", delegate { quit = true; app.Shutdown(); });
+                tray.ContextMenu = menu;
+                tray.MouseClick += delegate(object o, WinForms.MouseEventArgs e)
+                {
+                    if (e.Button == WinForms.MouseButtons.Left) { show(); wake.Set(); }
+                };
+                tray.Visible = true;
+
+                window.Closing += delegate(object o, System.ComponentModel.CancelEventArgs e)
+                {
+                    if (quit) return;
+                    e.Cancel = true;
+                    window.Hide();
+                    visible = false;
+                    savePeaks();
+                    if (!warned)
+                    {
+                        warned = true;
+                        tray.ShowBalloonTip(4000, "Pulso", "Continuo registrando os picos aqui. Para fechar de vez, clique com o botão direito > Sair.", WinForms.ToolTipIcon.Info);
+                    }
+                    shrink();
+                };
+                app.SessionEnding += delegate { quit = true; savePeaks(); };
+
+                var rules = new System.Security.AccessControl.EventWaitHandleSecurity();
+                rules.AddAccessRule(new System.Security.AccessControl.EventWaitHandleAccessRule(
+                    System.Security.Principal.WindowsIdentity.GetCurrent().User,
+                    System.Security.AccessControl.EventWaitHandleRights.Modify | System.Security.AccessControl.EventWaitHandleRights.Synchronize,
+                    System.Security.AccessControl.AccessControlType.Allow));
+                bool fresh;
+                showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\PulsoMostrar", out fresh, rules);
+                var listener = new Thread(delegate()
+                {
+                    while (showSignal.WaitOne())
+                        app.Dispatcher.BeginInvoke(new Action(delegate { show(); wake.Set(); }));
+                });
+                listener.IsBackground = true;
+                listener.Start();
+            }
+
             board.Elevate = delegate
             {
                 var answer = MessageBox.Show(window,
@@ -165,10 +258,11 @@ namespace Pulso
                     "O Windows vai pedir permissão de administrador. Nada é instalado e nada é alterado no computador.\n\nAbrir no Modo completo?",
                     "Pulso", MessageBoxButton.YesNo, MessageBoxImage.Question);
                 if (answer != MessageBoxResult.Yes) return;
+                quit = true;
                 if (Elevate()) app.Shutdown();
+                else quit = false;
             };
 
-            var wake = new AutoResetEvent(false);
             var shots = Arg(args, "--peca");
             int samples = 0;
 
@@ -199,6 +293,11 @@ namespace Pulso
                     {
                         latest = snap;
                         var report = health.Evaluate(snap);
+                        peaks.Observe(snap);
+                        if (photo == null)
+                        {
+                            if ((DateTime.UtcNow - saved).TotalSeconds >= 60) { saved = DateTime.UtcNow; savePeaks(); }
+                        }
                         board.Update(snap, report);
                         if (!v) return;
                         if (shots != null) board.Pick(shots);
@@ -213,8 +312,8 @@ namespace Pulso
                             }));
                         }
                     }));
-                    // minimizado: quase parado
-                    wake.WaitOne(visible ? 1000 : 10000);
+                    // escondido ou minimizado: le menos, mas o bastante para pegar os picos
+                    wake.WaitOne(visible ? 1000 : 5000);
                 }
             });
             worker.IsBackground = true;
@@ -223,15 +322,16 @@ namespace Pulso
             {
                 visible = window.WindowState != WindowState.Minimized;
                 if (visible) wake.Set();
-                else
-                {
-                    GC.Collect();
-                    EmptyWorkingSet(Process.GetCurrentProcess().Handle);
-                }
+                else shrink();
             };
 
             worker.Start();
-            app.Run(window);
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            if (photo == null && Array.IndexOf(args, "--bandeja") >= 0) visible = false;
+            else window.Show();
+            app.Run();
+            savePeaks();
+            if (tray != null) { tray.Visible = false; tray.Dispose(); }
             running = false;
             wake.Set();
             if (mutex != null) mutex.ReleaseMutex();
@@ -330,14 +430,6 @@ namespace Pulso
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [System.Runtime.InteropServices.DllImport("psapi.dll")]
         static extern bool EmptyWorkingSet(IntPtr process);
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        static extern IntPtr FindWindowW(string cls, string title);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern bool SetForegroundWindow(IntPtr h);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern bool ShowWindow(IntPtr h, int cmd);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern bool IsIconic(IntPtr h);
 
         static void ApplyTitleBar(Window w, bool dark)
         {
@@ -345,12 +437,17 @@ namespace Pulso
             DwmSetWindowAttribute(new WindowInteropHelper(w).Handle, 20, ref value, 4);
         }
 
-        static void ShowExisting()
+        // pede para a instancia que ja esta rodando mostrar a janela
+        static bool ShowExisting()
         {
-            var h = FindWindowW(null, "Pulso");
-            if (h == IntPtr.Zero) return;
-            if (IsIconic(h)) ShowWindow(h, 9);
-            SetForegroundWindow(h);
+            try
+            {
+                using (var signal = EventWaitHandle.OpenExisting("Local\\PulsoMostrar",
+                    System.Security.AccessControl.EventWaitHandleRights.Modify)) signal.Set();
+                return true;
+            }
+            catch (WaitHandleCannotBeOpenedException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
     }
 }

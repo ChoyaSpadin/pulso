@@ -6,7 +6,7 @@
 #                     tarefa para virar administrador. Sem a opcao, o Windows pergunta a cada abertura.
 #
 # Desfazer: Unregister-ScheduledTask Pulso (se criou), desinstalar "PawnIO" em Aplicativos,
-# apagar C:\Program Files\Pulso e o atalho.
+# apagar C:\Program Files\Pulso e o atalho. Se ligou "Iniciar com o Windows": desligue no app antes.
 param([switch]$SemPedirPermissao)
 $ErrorActionPreference = 'Stop'
 $raiz = $PSScriptRoot
@@ -26,7 +26,9 @@ try {
     }
 
     $destino = "$env:ProgramFiles\Pulso"
-    Get-Process Pulso -ErrorAction SilentlyContinue | Stop-Process -Force
+    # fecha o que estiver aberto e espera sair de verdade, senao os arquivos ficam presos
+    $abertos = @(Get-Process Pulso -ErrorAction SilentlyContinue)
+    if ($abertos) { $abertos | Stop-Process -Force; $abertos | Wait-Process -Timeout 20 }
     New-Item -ItemType Directory -Force $destino | Out-Null
     Copy-Item "$raiz\app\*" $destino -Force
     "copiado para $destino" | Add-Content $log

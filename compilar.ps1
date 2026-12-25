@@ -1,4 +1,4 @@
-# Gera Pulso.exe com o compilador C# que ja vem no Windows (nada para instalar).
+﻿# Gera Pulso.exe com o compilador C# que ja vem no Windows (nada para instalar).
 $ErrorActionPreference = 'Stop'
 $raiz = $PSScriptRoot
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
@@ -27,7 +27,7 @@ if (-not (Test-Path $ico)) {
     [System.IO.File]::WriteAllBytes($ico, $saida.ToArray())
 }
 
-$refs = @("$fw\WPF\PresentationCore.dll", "$fw\WPF\PresentationFramework.dll", "$fw\WPF\WindowsBase.dll", "$fw\System.Xaml.dll", "$fw\System.Core.dll", "$fw\System.Management.dll") | ForEach-Object { "/reference:$_" }
+$refs = @("$fw\WPF\PresentationCore.dll", "$fw\WPF\PresentationFramework.dll", "$fw\WPF\WindowsBase.dll", "$fw\System.Xaml.dll", "$fw\System.Core.dll", "$fw\System.Management.dll", "$fw\System.Windows.Forms.dll", "$fw\System.Drawing.dll", "$fw\Microsoft.CSharp.dll") | ForEach-Object { "/reference:$_" }
 $app = "$raiz\app"
 New-Item -ItemType Directory -Force $app | Out-Null
 Copy-Item "$raiz\lib\*.dll" $app -Force
